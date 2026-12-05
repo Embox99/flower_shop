@@ -81,9 +81,18 @@ export function clientIpFromHeaders(headers: Headers): string {
   return ip || headers.get("x-real-ip") || "unknown";
 }
 
-/** Read paged query params: ?page=1&limit=20 */
+/** Validate query-string params against a Zod schema (ZodError → 422 via `route`). */
+export function readQuery<S extends ZodSchema>(url: URL, schema: S): z.output<S> {
+  return schema.parse(Object.fromEntries(url.searchParams));
+}
+
+/** Read paged query params: ?page=1&limit=20. Junk values fall back to defaults. */
 export function readPaging(url: URL, defaults = { page: 1, limit: 20 }) {
-  const page = Math.max(1, parseInt(url.searchParams.get("page") || String(defaults.page)));
-  const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get("limit") || String(defaults.limit))));
+  const int = (key: string, fallback: number) => {
+    const n = parseInt(url.searchParams.get(key) || "", 10);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const page = Math.max(1, int("page", defaults.page));
+  const limit = Math.min(100, Math.max(1, int("limit", defaults.limit)));
   return { page, limit, skip: (page - 1) * limit };
 }

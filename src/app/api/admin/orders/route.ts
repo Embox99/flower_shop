@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { prisma } from "../../../../lib/prisma";
-import { json, route, readBody, readPaging } from "../../../../lib/api";
+import { OrderStatus } from "@prisma/client";
+import { json, route, readBody, readPaging, readQuery } from "../../../../lib/api";
 import { requireStaff } from "../../../../lib/auth-helpers";
 import { serializeOrder } from "../../../../lib/serializers";
 
@@ -10,15 +11,20 @@ import { serializeOrder } from "../../../../lib/serializers";
  *   ?q=<code or customer>
  *   ?from=&to=  (ISO dates)
  */
+const isoDate = z.string().refine((v) => !Number.isNaN(Date.parse(v)), "Invalid date");
+const querySchema = z.object({
+  status: z.union([z.literal("all"), z.nativeEnum(OrderStatus)]).default("all"),
+  q: z.string().trim().max(100).optional(),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+});
+
 export const GET = route(async (req: Request) => {
   await requireStaff();
   const url = new URL(req.url);
   const { skip, limit, page } = readPaging(url, { page: 1, limit: 50 });
 
-  const status = url.searchParams.get("status") || "all";
-  const q = url.searchParams.get("q");
-  const from = url.searchParams.get("from");
-  const to = url.searchParams.get("to");
+  const { status, q, from, to } = readQuery(url, querySchema);
 
   const where: any = {};
   if (status !== "all") where.status = status;
