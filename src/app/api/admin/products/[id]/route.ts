@@ -45,8 +45,19 @@ export const PATCH = route(async (req: Request, { params }: { params: Promise<{ 
   await requireStaff();
   const { id } = await params;
   const data = await readBody(req, updateSchema);
-  const existing = await prisma.product.findFirst({ where: { OR: [{ id }, { slug: id }] } });
+  const existing = await prisma.product.findFirst({
+    where: { OR: [{ id }, { slug: id }] },
+    include: { variants: { select: { priceDelta: true } } },
+  });
   if (!existing) return bad("Product not found", 404);
+
+  // A cheaper variant (negative delta) must not end up below zero.
+  if (data.basePrice !== undefined) {
+    const minDelta = Math.min(0, ...existing.variants.map((v) => v.priceDelta));
+    if (data.basePrice + minDelta < 0) {
+      return bad(`Price is too low: a variant is $${-minDelta / 100} cheaper than the base price`, 422);
+    }
+  }
 
   const product = await prisma.product.update({
     where: { id: existing.id },

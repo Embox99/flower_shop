@@ -18,6 +18,11 @@ describe("cart pricing", () => {
     expect(unitPrice(product, variant(0), false)).toBe(6400);
   });
 
+  it("never prices a line below zero", () => {
+    expect(unitPrice(product, variant(-99999), false)).toBe(0);
+    expect(unitPrice(product, variant(-99999), true)).toBe(VASE_CENTS);
+  });
+
   it("ignores the delta of another product's variant", () => {
     expect(unitPrice(product, variant(-4000, "p2"), false)).toBe(6400);
   });

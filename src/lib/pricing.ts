@@ -31,7 +31,9 @@ export function lineProblem(
 
 export function unitPrice(product: ProductLike, variant: VariantLike | null | undefined, addVase: boolean) {
   const delta = variant && variant.productId === product.id ? variant.priceDelta : 0;
-  return product.basePrice + delta + (addVase ? VASE_CENTS : 0);
+  // Admin routes reject negative totals; clamp anyway so a bad row can never
+  // produce a negative order.
+  return Math.max(0, product.basePrice + delta) + (addVase ? VASE_CENTS : 0);
 }
 
 /** Delivery methods offered at checkout. */
