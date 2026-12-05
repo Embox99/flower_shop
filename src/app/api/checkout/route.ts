@@ -9,26 +9,41 @@ import { rememberOrder } from "../../../lib/orders";
 import { invalidateCatalog } from "../../../lib/catalog";
 import { DELIVERY_OPTIONS, lineProblem } from "../../../lib/pricing";
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** "Pick a date" offers up to 30 days out. */
+const MAX_DAYS_AHEAD = 30;
+
+/** Delivery date must be today (allowing for time zones) up to 30 days out. */
+function isBookableDate(iso: string) {
+  const t = new Date(iso).getTime();
+  const now = Date.now();
+  return t >= now - DAY_MS && t <= now + (MAX_DAYS_AHEAD + 1) * DAY_MS;
+}
+
+const text = (max: number) => z.string().trim().max(max);
+
 const schema = z.object({
-  recipientName: z.string().min(1, "Required"),
-  recipientPhone: z.string().min(4),
-  addressLine1: z.string().min(1, "Required"),
-  addressLine2: z.string().optional(),
-  city: z.string().min(1),
-  zip: z.string().optional(),
-  country: z.string().default("IL"),
+  recipientName: text(120).min(1, "Required"),
+  recipientPhone: text(32).min(4),
+  addressLine1: text(200).min(1, "Required"),
+  addressLine2: text(200).optional(),
+  city: text(100).min(1),
+  zip: text(20).optional(),
+  country: z.string().trim().length(2).default("IL"),
 
   // The fee is derived from this on the server; the client never sends a price.
   delivery: z.enum(DELIVERY_OPTIONS).default("today"),
-  deliveryWindow: z.string().min(1),
-  deliveryDate: z.string().datetime().optional(),
+  deliveryWindow: text(80).min(1),
+  deliveryDate: z.string().datetime()
+    .refine(isBookableDate, `Pick a delivery date within the next ${MAX_DAYS_AHEAD} days`)
+    .optional(),
 
-  giftMessage: z.string().max(160).optional(),
+  giftMessage: text(160).optional(),
 
   // Optional — capture an email for guest checkout. If signed in we use the
   // session email instead.
-  email: z.string().email().optional(),
-  name:  z.string().optional(),
+  email: z.string().trim().email().max(254).optional(),
+  name:  text(120).optional(),
 });
 
 /** Order code generator: FS-XXXXX, retry on collision. */
