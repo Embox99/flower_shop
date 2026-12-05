@@ -250,8 +250,8 @@ model CartItem {
   giftMessage String?
 
   cart        Cart            @relation(fields: [cartId], references: [id], onDelete: Cascade)
-  product     Product         @relation(fields: [productId], references: [id])
-  variant     ProductVariant? @relation(fields: [variantId], references: [id])
+  product     Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant     ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
 
   createdAt   DateTime        @default(now())
 
