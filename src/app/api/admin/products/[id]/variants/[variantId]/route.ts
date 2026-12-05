@@ -19,8 +19,16 @@ export const PATCH = route(async (req: Request, { params }: Params) => {
   const { id, variantId } = await params;
   const data = await readBody(req, patchSchema);
 
-  const variant = await prisma.productVariant.findFirst({ where: { id: variantId, productId: id } });
+  const variant = await prisma.productVariant.findFirst({
+    where: { id: variantId, productId: id },
+    include: { product: { select: { basePrice: true } } },
+  });
   if (!variant) return bad("Variant not found", 404);
+
+  // A negative delta makes a cheaper size, but the final price can't go below zero.
+  if (data.priceDelta !== undefined && variant.product.basePrice + data.priceDelta < 0) {
+    return bad("Price adjustment would make this variant cost less than $0", 422);
+  }
 
   const updated = await prisma.productVariant.update({
     where: { id: variant.id },

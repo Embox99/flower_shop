@@ -19,7 +19,17 @@ import argon2 from "argon2";
 import nodemailer from "nodemailer";
 import { prisma } from "./prisma";
 import { rateLimit } from "./rate-limit";
+import { clientIpFromHeaders } from "./api";
 import type { Role } from "@prisma/client";
+
+/** How often a signed-in user's role is re-read from the database. */
+const ROLE_RECHECK_SEC = 60;
+
+/** Staff password attempts allowed per 15 minutes. */
+const STAFF_LOGIN_LIMITS = {
+  email: { limit: 10, windowSec: 900 },
+  ip:    { limit: 30, windowSec: 900 },
+};
 
 /**
  * Sends the customer magic-link email, throttled per address so the sign-in
@@ -72,6 +82,8 @@ declare module "next-auth/jwt" {
   interface JWT {
     role?: Role;
     uid?: string;
+    /** Unix seconds when `role` was last read from the database. */
+    roleCheckedAt?: number;
   }
 }
 
@@ -105,11 +117,23 @@ export const authOptions: NextAuthOptions = {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(creds) {
+      async authorize(creds, req) {
         if (!creds?.email || !creds?.password) return null;
-        const user = await prisma.user.findUnique({
-          where: { email: String(creds.email).toLowerCase() },
-        });
+        const email = String(creds.email).toLowerCase();
+
+        // Throttle password guessing per account and per address. Counted
+        // before the hash check so failures and successes share one budget.
+        const ip = clientIpFromHeaders(new Headers((req?.headers ?? {}) as Record<string, string>));
+        const buckets = [
+          { key: `staff-login:email:${email}`, opts: STAFF_LOGIN_LIMITS.email },
+          { key: `staff-login:ip:${ip}`,       opts: STAFF_LOGIN_LIMITS.ip },
+        ];
+        for (const { key, opts } of buckets) {
+          const { ok, resetSec } = await rateLimit(key, opts);
+          if (!ok) throw new Error(`Too many sign-in attempts. Try again in ${Math.ceil(resetSec / 60)} min.`);
+        }
+
+        const user = await prisma.user.findUnique({ where: { email } });
         if (!user || !user.passwordHash) return null;
         if (user.role === "CUSTOMER") return null; // staff only
         const ok = await argon2.verify(user.passwordHash, String(creds.password));
@@ -126,12 +150,22 @@ export const authOptions: NextAuthOptions = {
   ],
   callbacks: {
     async jwt({ token, user }) {
+      const now = Math.floor(Date.now() / 1000);
       if (user) {
         token.uid = (user as any).id;
         token.role = (user as any).role;
-      } else if (token.uid && !token.role) {
-        const u = await prisma.user.findUnique({ where: { id: token.uid as string }, select: { role: true } });
-        if (u) token.role = u.role;
+        token.roleCheckedAt = now;
+      } else if (token.uid && (!token.role || now - (token.roleCheckedAt ?? 0) > ROLE_RECHECK_SEC)) {
+        // The JWT lives for 30 days, so re-read the role regularly: a demoted
+        // or deleted staff member must lose admin access within a minute.
+        const u = await prisma.user.findUnique({ where: { id: token.uid }, select: { role: true } });
+        if (!u) {
+          delete token.uid;
+          delete token.role;
+        } else {
+          token.role = u.role;
+        }
+        token.roleCheckedAt = now;
       }
       return token;
     },

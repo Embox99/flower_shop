@@ -36,12 +36,14 @@ export async function rateLimit(
   const redisKey = `rl:${key}`;
   try {
     const count = await redis.incr(redisKey);
-    if (count === 1) {
-      // First request in this window — start the expiry clock.
+    let ttl = await redis.ttl(redisKey);
+    if (ttl < 0) {
+      // First request in this window — start the expiry clock. Also repairs a
+      // key whose earlier EXPIRE failed, which would otherwise never reset.
       await redis.expire(redisKey, windowSec);
+      ttl = windowSec;
     }
-    const ttl = await redis.ttl(redisKey);
-    const resetSec = ttl > 0 ? ttl : windowSec;
+    const resetSec = ttl;
     return {
       ok: count <= limit,
       remaining: Math.max(0, limit - count),

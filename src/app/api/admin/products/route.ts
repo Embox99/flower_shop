@@ -1,17 +1,21 @@
 import { z } from "zod";
 import { prisma } from "../../../../lib/prisma";
-import { json, route, readBody, readPaging } from "../../../../lib/api";
+import { json, route, readBody, readPaging, readQuery } from "../../../../lib/api";
 import { requireStaff } from "../../../../lib/auth-helpers";
 import { invalidateCatalog } from "../../../../lib/catalog";
+
+const querySchema = z.object({
+  status: z.enum(["all", "ACTIVE", "DRAFT", "ARCHIVED"]).default("all"),
+  q: z.string().trim().max(100).optional(),
+  category: z.string().max(100).optional(),
+});
 
 /** GET /api/admin/products */
 export const GET = route(async (req: Request) => {
   await requireStaff();
   const url = new URL(req.url);
   const { skip, limit, page } = readPaging(url, { page: 1, limit: 50 });
-  const status = url.searchParams.get("status") || "all";
-  const q = url.searchParams.get("q");
-  const category = url.searchParams.get("category");
+  const { status, q, category } = readQuery(url, querySchema);
 
   const where: any = {};
   if (status !== "all") where.status = status;

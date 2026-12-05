@@ -117,7 +117,8 @@ async function _getProductBySlug(slug: string): Promise<ProductDetail | null> {
       stems:    { orderBy: { id: "asc" } },
     },
   });
-  if (!product || product.status === "DRAFT") return null;
+  // Drafts and archived products are admin-only; the storefront 404s them.
+  if (!product || product.status !== "ACTIVE") return null;
   return {
     ...(toPublicProduct(product) as ProductSummary),
     longDesc: product.longDesc,

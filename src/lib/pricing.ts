@@ -31,7 +31,9 @@ export function lineProblem(
 
 export function unitPrice(product: ProductLike, variant: VariantLike | null | undefined, addVase: boolean) {
   const delta = variant && variant.productId === product.id ? variant.priceDelta : 0;
-  return product.basePrice + delta + (addVase ? VASE_CENTS : 0);
+  // Admin routes reject negative totals; clamp anyway so a bad row can never
+  // produce a negative order.
+  return Math.max(0, product.basePrice + delta) + (addVase ? VASE_CENTS : 0);
 }
 
 /** Delivery methods offered at checkout. */
@@ -64,4 +66,15 @@ export function deliveryFees(subtotal: number, cfg: DeliveryConfig) {
   return Object.fromEntries(
     DELIVERY_OPTIONS.map((o) => [o, deliveryFee(o, subtotal, cfg)]),
   ) as Record<DeliveryOption, number>;
+}
+
+/**
+ * Stock movement caused by an order status change: +1 puts the items back
+ * on the shelf (cancel), -1 takes them again (re-opening a canceled order).
+ */
+export function stockMovement(from: string, to: string): -1 | 0 | 1 {
+  if (from === to) return 0;
+  if (to === "CANCELED") return 1;
+  if (from === "CANCELED") return -1;
+  return 0;
 }
