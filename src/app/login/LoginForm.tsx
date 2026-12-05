@@ -59,7 +59,8 @@ export default function LoginForm({ googleEnabled }: { googleEnabled: boolean })
     const res = await signIn("staff-credentials", { email, password, callbackUrl, redirect: false });
     if (res?.error) {
       setLoading(false);
-      setError(AUTH_ERRORS.CredentialsSignin);
+      // A thrown authorize() error (e.g. rate limiting) arrives as its message.
+      setError(AUTH_ERRORS[res.error] || res.error);
     } else if (res?.ok) {
       router.push(callbackUrl);
       router.refresh();

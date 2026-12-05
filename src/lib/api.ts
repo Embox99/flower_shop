@@ -69,12 +69,16 @@ export function ipFromForwardedFor(header: string, hops: number): string | null 
  * when the app is exposed directly so proxy headers are ignored.
  */
 export function clientIp(req: Request): string {
+  return clientIpFromHeaders(req.headers);
+}
+
+export function clientIpFromHeaders(headers: Headers): string {
   const parsed = parseInt(process.env.TRUSTED_PROXY_HOPS ?? "", 10);
   const hops = Number.isFinite(parsed) ? parsed : 1;
   if (hops < 1) return "unknown";
-  const fwd = req.headers.get("x-forwarded-for");
+  const fwd = headers.get("x-forwarded-for");
   const ip = fwd ? ipFromForwardedFor(fwd, hops) : null;
-  return ip || req.headers.get("x-real-ip") || "unknown";
+  return ip || headers.get("x-real-ip") || "unknown";
 }
 
 /** Read paged query params: ?page=1&limit=20 */
