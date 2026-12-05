@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { OrderStatus, PaymentStatus, OrderEventKind } from "@prisma/client";
 import { prisma } from "../../../../../lib/prisma";
-import { json, route, bad, readBody } from "../../../../../lib/api";
+import { json, route, bad, readBody, HttpError } from "../../../../../lib/api";
 import { requireStaff } from "../../../../../lib/auth-helpers";
+import { stockMovement } from "../../../../../lib/pricing";
+import { invalidateCatalog } from "../../../../../lib/catalog";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -64,14 +66,29 @@ export const PATCH = route(async (req: Request, { params }: Params) => {
     const events: { kind: OrderEventKind; message?: string }[] = [];
 
     if (data.status && data.status !== order.status) {
-      // Canceling returns tracked stock to the shelf.
-      if (data.status === "CANCELED") {
-        for (const it of order.items) {
-          if (!it.variantId) continue;
+      // Compare-and-set: only the request that still sees the old status may
+      // move it, so two concurrent cancels can't both restock.
+      const moved = await tx.order.updateMany({
+        where: { id: order.id, status: order.status },
+        data: { status: data.status },
+      });
+      if (moved.count === 0) throw new HttpError("Order was updated by someone else. Reload and try again.", 409);
+
+      // Canceling returns stock to the shelf; re-opening takes it back.
+      const direction = stockMovement(order.status, data.status);
+      for (const it of order.items) {
+        if (!it.variantId || direction === 0) continue;
+        if (direction > 0) {
           await tx.productVariant.update({
             where: { id: it.variantId },
             data: { stockQty: { increment: it.qty } },
           });
+        } else {
+          const res = await tx.productVariant.updateMany({
+            where: { id: it.variantId, stockQty: { gte: it.qty } },
+            data: { stockQty: { decrement: it.qty } },
+          });
+          if (res.count === 0) throw new HttpError(`Not enough stock of "${it.productName}" to re-open this order`, 409);
         }
       }
       events.push({ kind: STATUS_EVENT[data.status] });
@@ -88,7 +105,6 @@ export const PATCH = route(async (req: Request, { params }: Params) => {
     await tx.order.update({
       where: { id: order.id },
       data: {
-        ...(data.status ? { status: data.status } : {}),
         ...(data.paymentStatus ? { paymentStatus: data.paymentStatus } : {}),
         events: {
           create: events.map((e) => ({ ...e, actorId: staff.id })),
@@ -96,6 +112,9 @@ export const PATCH = route(async (req: Request, { params }: Params) => {
       },
     });
   });
+
+  // Stock may have moved — refresh cached "in stock" flags on the storefront.
+  if (data.status && stockMovement(order.status, data.status) !== 0) invalidateCatalog();
 
   const updated = await findOrder(order.id);
   return json(updated);

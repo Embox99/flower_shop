@@ -65,3 +65,14 @@ export function deliveryFees(subtotal: number, cfg: DeliveryConfig) {
     DELIVERY_OPTIONS.map((o) => [o, deliveryFee(o, subtotal, cfg)]),
   ) as Record<DeliveryOption, number>;
 }
+
+/**
+ * Stock movement caused by an order status change: +1 puts the items back
+ * on the shelf (cancel), -1 takes them again (re-opening a canceled order).
+ */
+export function stockMovement(from: string, to: string): -1 | 0 | 1 {
+  if (from === to) return 0;
+  if (to === "CANCELED") return 1;
+  if (from === "CANCELED") return -1;
+  return 0;
+}
