@@ -22,6 +22,9 @@ import { rateLimit } from "./rate-limit";
 import { clientIpFromHeaders } from "./api";
 import type { Role } from "@prisma/client";
 
+/** How often a signed-in user's role is re-read from the database. */
+const ROLE_RECHECK_SEC = 60;
+
 /** Staff password attempts allowed per 15 minutes. */
 const STAFF_LOGIN_LIMITS = {
   email: { limit: 10, windowSec: 900 },
@@ -79,6 +82,8 @@ declare module "next-auth/jwt" {
   interface JWT {
     role?: Role;
     uid?: string;
+    /** Unix seconds when `role` was last read from the database. */
+    roleCheckedAt?: number;
   }
 }
 
@@ -145,12 +150,22 @@ export const authOptions: NextAuthOptions = {
   ],
   callbacks: {
     async jwt({ token, user }) {
+      const now = Math.floor(Date.now() / 1000);
       if (user) {
         token.uid = (user as any).id;
         token.role = (user as any).role;
-      } else if (token.uid && !token.role) {
-        const u = await prisma.user.findUnique({ where: { id: token.uid as string }, select: { role: true } });
-        if (u) token.role = u.role;
+        token.roleCheckedAt = now;
+      } else if (token.uid && (!token.role || now - (token.roleCheckedAt ?? 0) > ROLE_RECHECK_SEC)) {
+        // The JWT lives for 30 days, so re-read the role regularly: a demoted
+        // or deleted staff member must lose admin access within a minute.
+        const u = await prisma.user.findUnique({ where: { id: token.uid }, select: { role: true } });
+        if (!u) {
+          delete token.uid;
+          delete token.role;
+        } else {
+          token.role = u.role;
+        }
+        token.roleCheckedAt = now;
       }
       return token;
     },
